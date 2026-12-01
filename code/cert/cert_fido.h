@@ -6,6 +6,11 @@
 #include <bcrypt.h>
 #include <wincrypt.h>
 
+/* MinGW's bcrypt.h omits the generic ECDSA magic the Windows SDK defines. */
+#ifndef BCRYPT_ECDSA_PUBLIC_GENERIC_MAGIC
+#define BCRYPT_ECDSA_PUBLIC_GENERIC_MAGIC 0x50444345
+#endif
+
 #define FIDO_REG_ROOT L"Software\\SimonTatham\\PuTTY\\Fido"
 #define FIDO_REG_PUBKEYS FIDO_REG_ROOT L"\\PubKeyBlobs"
 #define FIDO_REG_CREDIDS FIDO_REG_ROOT L"\\CredIdBlobs"
@@ -37,8 +42,10 @@ struct strbuf;
 EXTERN BOOL cert_fido_test_hash(LPCSTR szCert, DWORD iHashRequest);
 EXTERN BYTE* cert_fido_sign(struct ssh2_userkey* userkey, const BYTE* pDataToSign, int iDataToSignLen,
 	int* iSigLen, LPCSTR sHashAlgName, PDWORD iCounter, PBYTE iFlags);
-EXTERN void cert_fido_load_cert(LPCSTR szCert, PCCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore);
+EXTERN void cert_fido_load_cert(LPCSTR szCert, PCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore);
 EXTERN HCERTSTORE cert_fido_get_cert_store();
+EXTERN BOOL cert_fido_get_cert(PBCRYPT_ECCKEY_BLOB pPubKeyBlob, DWORD iPublicKeyBufferSize,
+	LPCWSTR sSubject, LPWSTR sApplicationId, PCERT_CONTEXT* ppCertCtx);
 
 LPWSTR fido_get_user_id(void);
 HANDLE cert_fido_cache_lock(LPCWSTR sid);

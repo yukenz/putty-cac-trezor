@@ -663,6 +663,7 @@ ptrlen pageant_provider_public_blob(PageantPublicKey *pub, bool use_x509, bool r
     if (remember)
         pub->provider_listed_alt = false;
     if (!priv->provider_backed || cert_is_fidopath(priv->provider_selector) ||
+        cert_is_trezorpath(priv->provider_selector) ||
         pageant_public_blob_is_x509(primary) == !!use_x509)
         return primary;
     if (pub->provider_alt_pub) {

@@ -94,6 +94,7 @@ static int initial_menuitems_count;
 #define IDM_SCONLY   0x0180
 #define IDM_NOEXPR   0x0190
 #define IDM_TRUSTED  0x01A0
+#define IDM_ADDTREZOR 0x01B0
 
 static char *load_remembered_providers(void)
 {
@@ -835,11 +836,13 @@ static INT_PTR CALLBACK KeyListProc(HWND hwnd, UINT msg,
 		  case IDC_KEYLIST_ADD_PKCS: /* add pkcs key */
 		  case IDC_KEYLIST_ADD_CAPI: /* add capi key */
           case IDC_KEYLIST_ADD_FIDO: /* add fido key */
+          case IDC_KEYLIST_ADD_TREZOR: /* add trezor key */
 		  {
 			  char * szCert = cert_prompt(
                   (LOWORD(wParam) == IDC_KEYLIST_ADD_CAPI) ? IDEN_CAPI :
                   (LOWORD(wParam) == IDC_KEYLIST_ADD_PKCS) ? IDEN_PKCS :
-                  (LOWORD(wParam) == IDC_KEYLIST_ADD_FIDO) ? IDEN_FIDO : 0, FALSE, NULL);
+                  (LOWORD(wParam) == IDC_KEYLIST_ADD_FIDO) ? IDEN_FIDO :
+                  (LOWORD(wParam) == IDC_KEYLIST_ADD_TREZOR) ? IDEN_TREZOR : 0, FALSE, NULL);
 			  if (szCert == NULL) return 0;
 			  Filename *fn = filename_from_str(szCert);
 			  char *err = NULL;
@@ -1521,11 +1524,13 @@ static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT message,
 #ifdef PUTTY_CAC
 	  case IDM_ADDCAPI:
       case IDM_ADDPKCS:
-      case IDM_ADDFIDO: {
+      case IDM_ADDFIDO:
+      case IDM_ADDTREZOR: {
           char* szCert = cert_prompt(
               ((wParam & ~0xF) == IDM_ADDCAPI) ? IDEN_CAPI :
               ((wParam & ~0xF) == IDM_ADDPKCS) ? IDEN_PKCS :
-              ((wParam & ~0xF) == IDM_ADDFIDO) ? IDEN_FIDO : NULL, FALSE, NULL);
+              ((wParam & ~0xF) == IDM_ADDFIDO) ? IDEN_FIDO :
+              ((wParam & ~0xF) == IDM_ADDTREZOR) ? IDEN_TREZOR : NULL, FALSE, NULL);
           if (szCert == NULL) break;
           Filename* fn = filename_from_str(szCert);
           char* err = NULL;
@@ -2209,6 +2214,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 	AppendMenu(systray_menu, MF_ENABLED, IDM_ADDCAPI, "Add &CAPI Cert");
 	AppendMenu(systray_menu, MF_ENABLED, IDM_ADDPKCS, "Add &PKCS Cert");
     AppendMenu(systray_menu, MF_ENABLED, IDM_ADDFIDO, "Add &FIDO Key");
+    AppendMenu(systray_menu, MF_ENABLED, IDM_ADDTREZOR, "Add &Trezor Key");
 	AppendMenu(systray_menu, MF_SEPARATOR, 0, NULL);
 	AppendMenu(systray_menu, cert_menu_flags(cert_auto_load_certs), IDM_AUTOCERT, "Autoload Certs && Keys");
 	AppendMenu(systray_menu, cert_menu_flags(cert_save_cert_list_enabled), IDM_SAVELIST, "Remember Certs && Keys");

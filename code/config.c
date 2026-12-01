@@ -13,9 +13,10 @@
 #ifdef PUTTY_CAC
 #include "cert_common.h"
 #include "cert_portable.h"
+#include "cert_trezor.h"
 
 struct cert_data {
-	dlgcontrol* cert_set_pkcs_button, * cert_set_fido_button, * cert_set_capi_button, * cert_clear_button, * cert_view_button,
+	dlgcontrol* cert_set_pkcs_button, * cert_set_fido_button, * cert_set_trezor_button, * cert_set_capi_button, * cert_clear_button, * cert_view_button,
 		* cert_thumbprint_text, * cert_copy_clipboard_button, * cert_auth_checkbox;
 };
 
@@ -63,7 +64,8 @@ void cert_event_handler(dlgcontrol* ctrl, dlgparam* dlg, void* data, int event)
 	// handle certificate set button press
 	const char* szProvider = ctrl == certd->cert_set_capi_button ? IDEN_CAPI :
 		ctrl == certd->cert_set_pkcs_button ? IDEN_PKCS :
-		ctrl == certd->cert_set_fido_button ? IDEN_FIDO : NULL;
+		ctrl == certd->cert_set_fido_button ? IDEN_FIDO :
+		ctrl == certd->cert_set_trezor_button ? IDEN_TREZOR : NULL;
 	if (szProvider != NULL && event == EVENT_ACTION)
 	{
 		char* szCert = cert_prompt(szProvider, FALSE, NULL);
@@ -233,6 +235,65 @@ void fido_event_handler(dlgcontrol* ctrl, dlgparam* dlg, void* data, int event)
 		ctrl == fidod->fido_verification_radio && event == EVENT_REFRESH)
 	{
 		dlg_radiobutton_set(ctrl, dlg, 0);
+	}
+}
+
+struct trezor_data {
+	dlgcontrol* trezor_identity_text, * trezor_curve_combobox, * trezor_add_button, * trezor_clear_button, * trezor_delete_button;
+};
+
+void trezor_event_handler(dlgcontrol* ctrl, dlgparam* dlg, void* data, int event)
+{
+	Conf* conf = (Conf*)data;
+	struct trezor_data* trezd = (struct trezor_data*)ctrl->context.p;
+	static const char* szCurveTable[] = { "nist256p1", "ed25519" };
+
+	if (ctrl == trezd->trezor_curve_combobox && event == EVENT_REFRESH)
+	{
+		dlg_update_start(ctrl, dlg);
+		dlg_listbox_clear(ctrl, dlg);
+		for (int iIndex = 0; iIndex < _countof(szCurveTable); iIndex++)
+			dlg_listbox_add(ctrl, dlg, szCurveTable[iIndex]);
+		dlg_listbox_select(ctrl, dlg, 0);
+		dlg_update_done(ctrl, dlg);
+	}
+
+	if (ctrl == trezd->trezor_identity_text && event == EVENT_REFRESH)
+	{
+		dlg_editbox_set(ctrl, dlg, "");
+	}
+
+	if (ctrl == trezd->trezor_clear_button && event == EVENT_ACTION)
+	{
+		trezor_clear_keys();
+	}
+
+	if (ctrl == trezd->trezor_delete_button && event == EVENT_ACTION)
+	{
+		trezor_delete_identity();
+	}
+
+	if (ctrl == trezd->trezor_add_button && event == EVENT_ACTION)
+	{
+		char* szIdentity = dlg_editbox_get(trezd->trezor_identity_text, dlg);
+		if (szIdentity == NULL) return;
+		const char* szCurve = szCurveTable[dlg_listbox_index(trezd->trezor_curve_combobox, dlg)];
+		char* szPayload = dupprintf("%s|%s", szIdentity, szCurve);
+		sfree(szIdentity);
+
+		cert_set_busy_cursor(dlg->hwnd, TRUE);
+		char* szCert = trezor_add_identity(szPayload);
+		cert_set_busy_cursor(dlg->hwnd, FALSE);
+		sfree(szPayload);
+		if (szCert == NULL) return;
+
+		if (MessageBoxW(NULL, L"Trezor identity was added. Assign it to the current session?",
+			L"Trezor Identity Added", MB_SYSTEMMODAL | MB_ICONQUESTION | MB_YESNO) == IDYES)
+		{
+			conf_set_str(conf, CONF_cert_fingerprint, szCert);
+			conf_set_bool(conf, CONF_cert_attempt_auth, 1);
+		}
+		sfree(szCert);
 	}
 }
 
@@ -3354,6 +3415,9 @@ void setup_config_box(struct controlbox *b, bool midsession,
 			certd->cert_set_fido_button = ctrl_pushbutton(s, "Set FIDO Key...",
 				NO_SHORTCUT, HELPCTX(no_help), cert_event_handler, P(certd));
 			certd->cert_set_fido_button->column = 0;
+			certd->cert_set_trezor_button = ctrl_pushbutton(s, "Set Trezor Key...",
+				NO_SHORTCUT, HELPCTX(no_help), cert_event_handler, P(certd));
+			certd->cert_set_trezor_button->column = 0;
 			certd->cert_clear_button = ctrl_pushbutton(s, "Clear Selected",
 				NO_SHORTCUT, HELPCTX(no_help), cert_event_handler, P(certd));
 			certd->cert_clear_button->column = 2;
@@ -3431,6 +3495,37 @@ void setup_config_box(struct controlbox *b, bool midsession,
 			fidod->fido_delete_key_button->column = 0;
 
             ctrl_text(s, "Note: The 'Import Keys' function requires elevated local permissions to succeed.", HELPCTX(no_help));
+
+			/*
+			 * The Connection/SSH/Trezor Tools panel.
+			 */
+			ctrl_settitle(b, "Connection/SSH/Certificate/Trezor Tools",
+				"Wizard for managing Trezor identities");
+			struct trezor_data* trezd = (struct trezor_data*)ctrl_alloc(b, sizeof(struct trezor_data));
+
+			s = ctrl_getset(b, "Connection/SSH/Certificate/Trezor Tools", "params", "Identity");
+			ctrl_columns(s, 3, 45, 10, 45);
+
+			trezd->trezor_identity_text = ctrl_editbox(s, "Identity (user@host[:port]):", NO_SHORTCUT, 64,
+				HELPCTX(no_help), trezor_event_handler, P(trezd), I(0));
+
+			trezd->trezor_curve_combobox = ctrl_droplist(s, "Key algorithm:", 't',
+				65, HELPCTX(no_help), trezor_event_handler, P(trezd));
+
+			s = ctrl_getset(b, "Connection/SSH/Certificate/Trezor Tools", "manage", "Key management");
+			ctrl_columns(s, 3, 45, 10, 45);
+
+			trezd->trezor_add_button = ctrl_pushbutton(s, "Add Identity...",
+				NO_SHORTCUT, HELPCTX(no_help), trezor_event_handler, P(trezd));
+			trezd->trezor_add_button->column = 0;
+
+			trezd->trezor_clear_button = ctrl_pushbutton(s, "Clear Identity Cache",
+				NO_SHORTCUT, HELPCTX(no_help), trezor_event_handler, P(trezd));
+			trezd->trezor_clear_button->column = 2;
+
+			trezd->trezor_delete_button = ctrl_pushbutton(s, "Delete Identity...",
+				NO_SHORTCUT, HELPCTX(no_help), trezor_event_handler, P(trezd));
+			trezd->trezor_delete_button->column = 0;
 
 			/*
 			 * The Connection/SSH/CAPI Tools panel.

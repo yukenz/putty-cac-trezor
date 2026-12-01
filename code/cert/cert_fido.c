@@ -82,35 +82,6 @@ static HWND cert_fido_get_assertion_hwnd(VOID)
 	return GetDesktopWindow();
 }
 
-static DWORD cert_fido_wait_for_thread(HANDLE hThread)
-{
-	// wait for thread to complete while dispatching messages
-	BOOL bQuit = FALSE;
-	int iQuitCode = 0;
-	while (MsgWaitForMultipleObjects(1, &hThread, FALSE, INFINITE, QS_ALLINPUT) == (WAIT_OBJECT_0 + 1))
-	{
-		MSG tMsg;
-		while (PeekMessage(&tMsg, NULL, 0, 0, PM_REMOVE))
-		{
-			if (tMsg.message == WM_QUIT)
-			{
-				bQuit = TRUE;
-				iQuitCode = (int)tMsg.wParam;
-				continue;
-			}
-			TranslateMessage(&tMsg);
-			DispatchMessage(&tMsg);
-		}
-	}
-
-	// wait for thread to complete
-	DWORD iExitCode;
-	GetExitCodeThread(hThread, &iExitCode);
-	CloseHandle(hThread);
-	if (bQuit) PostQuitMessage(iQuitCode);
-	return iExitCode;
-}
-
 static INIT_ONCE fido_webauthn_once = INIT_ONCE_STATIC_INIT;
 static BOOL fido_webauthn_loaded = FALSE;
 
@@ -534,7 +505,7 @@ BYTE* cert_fido_sign(struct ssh2_userkey* userkey, LPCBYTE pDataToSign, int iDat
 	if (hThread == NULL) return NULL;
 
 	// wait for thread to complete while dispatching messages
-	DWORD iExitCode = cert_fido_wait_for_thread(hThread);
+	DWORD iExitCode = cert_wait_for_thread(hThread);
 	if (iExitCode != 0 || pParams.ppWebAuthNAssertion == NULL)
 	{
 		WCHAR szDbg[256];
@@ -561,8 +532,8 @@ BOOL cert_fido_test_hash(LPCSTR szCert, DWORD iHashRequest)
 	return TRUE;
 }
 
-static BOOL cert_fido_get_cert(PBCRYPT_ECCKEY_BLOB pPubKeyBlob, DWORD iPublicKeyBufferSize,
-	LPWSTR sApplicationId, PCERT_CONTEXT* ppCertCtx)
+BOOL cert_fido_get_cert(PBCRYPT_ECCKEY_BLOB pPubKeyBlob, DWORD iPublicKeyBufferSize,
+	LPCWSTR sSubject, LPWSTR sApplicationId, PCERT_CONTEXT* ppCertCtx)
 {
 	if (ppCertCtx == NULL) return FALSE;
 	*ppCertCtx = NULL;
@@ -628,7 +599,7 @@ static BOOL cert_fido_get_cert(PBCRYPT_ECCKEY_BLOB pPubKeyBlob, DWORD iPublicKey
 	// convert the application name to a subject name to store in the cert for identification
 	WCHAR szSubjectName[32];
 	CERT_NAME_BLOB SubjectName = { sizeof(szSubjectName), (PBYTE)szSubjectName };
-	if (CertStrToNameW(X509_ASN_ENCODING, L"CN=PuTTY FIDO", CERT_X500_NAME_STR | CERT_NAME_STR_SEMICOLON_FLAG,
+	if (CertStrToNameW(X509_ASN_ENCODING, sSubject, CERT_X500_NAME_STR | CERT_NAME_STR_SEMICOLON_FLAG,
 		NULL, SubjectName.pbData, &SubjectName.cbData, NULL) != 0)
 	{
 		// create the certificate and add to store
@@ -653,7 +624,7 @@ static BOOL cert_fido_get_cert(PBCRYPT_ECCKEY_BLOB pPubKeyBlob, DWORD iPublicKey
 	return (*ppCertCtx != NULL);
 }
 
-void cert_fido_load_cert(LPCSTR szCert, PCCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore)
+void cert_fido_load_cert(LPCSTR szCert, PCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore)
 {
 	// default output to cert not found
 	*ppCertCtx = NULL;
@@ -676,7 +647,7 @@ void cert_fido_load_cert(LPCSTR szCert, PCCERT_CONTEXT* ppCertCtx, HCERTSTORE* p
 	}
 
 	// convert public key to a certificate
-	cert_fido_get_cert(&tPublicKey.tHeader, iPublicKeyBufferSize, szAppIdUnicode, ppCertCtx);
+	cert_fido_get_cert(&tPublicKey.tHeader, iPublicKeyBufferSize, L"CN=PuTTY FIDO", szAppIdUnicode, (PCERT_CONTEXT *)ppCertCtx);
 }
 
 
@@ -715,7 +686,7 @@ HCERTSTORE cert_fido_get_cert_store()
 		if (status != ERROR_SUCCESS) break;
 
 		PCCERT_CONTEXT pCertContext = NULL;
-		if (cert_fido_get_cert(&tPublicKey.tHeader, iPublicKeyBufferSize, sApplicationId, &pCertContext) == TRUE)
+		if (cert_fido_get_cert(&tPublicKey.tHeader, iPublicKeyBufferSize, L"CN=PuTTY FIDO", sApplicationId, (PCERT_CONTEXT *)&pCertContext) == TRUE)
 		{
 			BYTE id[FIDO_MAX_CREDID_LEN];
 			DWORD len = sizeof(id);
@@ -860,7 +831,7 @@ HRESULT fido_create_key(LPCSTR szAlgName, LPCSTR szDisplayName, LPCSTR szApplica
 	if (hThread == NULL) return E_FAIL;
 
 	// wait for thread to complete while dispatching messages
-	DWORD iExitCode = cert_fido_wait_for_thread(hThread);
+	DWORD iExitCode = cert_wait_for_thread(hThread);
 	if (iExitCode != 0)
 	{
 		WCHAR szDbg[256];

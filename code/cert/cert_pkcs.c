@@ -490,7 +490,7 @@ static void pkcs_add_token_certs(CK_FUNCTION_LIST_PTR pFunctionList, CK_SESSION_
 	pFunctionList->C_FindObjectsFinal(hSession);
 }
 
-void cert_pkcs_load_cert(LPCSTR szCert, PCCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore)
+void cert_pkcs_load_cert(LPCSTR szCert, PCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore)
 {
 	BYTE pbThumb[SHA1_BINARY_SIZE];
 	LPCSTR szLibrary;

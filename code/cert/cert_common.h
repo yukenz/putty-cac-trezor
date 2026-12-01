@@ -106,6 +106,7 @@ EXTERN BOOL cert_sign_for_keyalg(LPCSTR szCert,
 
 // functions used by putty code 
 EXTERN VOID cert_set_busy_cursor(HWND hWnd, BOOL bBusy);
+EXTERN DWORD cert_wait_for_thread(HANDLE hThread);
 EXTERN VOID cert_set_parent_hwnd(HWND hWnd);
 EXTERN HWND cert_get_parent_hwnd(VOID);
 EXTERN void cert_copy_to_clipboard(HWND hwnd, const char *text);
@@ -161,14 +162,17 @@ EXTERN LPSTR cert_capi_create_key(LPCSTR szAlgName, LPCSTR sSubjectName, BOOL bH
 #define IDEN_PKCS_SIZE (strlen(IDEN_PKCS))
 #define IDEN_FIDO "FIDO:"
 #define IDEN_FIDO_SIZE (strlen(IDEN_FIDO))
+#define IDEN_TREZOR "TREZOR:"
+#define IDEN_TREZOR_SIZE (strlen(IDEN_TREZOR))
 
 #define IDEN_SPLIT(p) (strchr(p,':') + 1)
-#define IDEN_PREFIX(p) (cert_is_capipath(p) ? IDEN_CAPI : cert_is_pkcspath(p) ? IDEN_PKCS : IDEN_FIDO)
+#define IDEN_PREFIX(p) (cert_is_capipath(p) ? IDEN_CAPI : cert_is_pkcspath(p) ? IDEN_PKCS : cert_is_trezorpath(p) ? IDEN_TREZOR : IDEN_FIDO)
 
 #define cert_is_capipath(p) (p != NULL && _strnicmp((LPSTR) p, IDEN_CAPI, IDEN_CAPI_SIZE) == 0)
 #define cert_is_pkcspath(p) (p != NULL && _strnicmp((LPSTR) p, IDEN_PKCS, IDEN_PKCS_SIZE) == 0)
 #define cert_is_fidopath(p) (p != NULL && _strnicmp((LPSTR) p, IDEN_FIDO, IDEN_FIDO_SIZE) == 0)
-#define cert_is_certpath(p) (p != NULL && (cert_is_capipath(p) || cert_is_pkcspath(p) || cert_is_fidopath(p)))
-#define cert_iden(p) (cert_is_capipath(p) ? IDEN_CAPI : (cert_is_pkcspath(p) ? IDEN_PKCS : (cert_is_fidopath(p) ? IDEN_FIDO : "")))
+#define cert_is_trezorpath(p) (p != NULL && _strnicmp((LPSTR) p, IDEN_TREZOR, IDEN_TREZOR_SIZE) == 0)
+#define cert_is_certpath(p) (p != NULL && (cert_is_capipath(p) || cert_is_pkcspath(p) || cert_is_fidopath(p) || cert_is_trezorpath(p)))
+#define cert_iden(p) (cert_is_capipath(p) ? IDEN_CAPI : (cert_is_pkcspath(p) ? IDEN_PKCS : (cert_is_trezorpath(p) ? IDEN_TREZOR : (cert_is_fidopath(p) ? IDEN_FIDO : ""))))
 
 #endif /* PUTTY_CAC */

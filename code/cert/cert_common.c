@@ -22,6 +22,7 @@
 #include "cert_pkcs.h"
 #include "cert_capi.h"
 #include "cert_fido.h"
+#include "cert_trezor.h"
 
 #ifndef PUTTY_REG_POS
 #define PUTTY_REG_POS "Software\\SimonTatham\\PuTTY"
@@ -46,6 +47,35 @@ VOID cert_set_busy_cursor(HWND hWnd, BOOL bBusy)
 	HCURSOR hCursor = LoadCursor(NULL, bBusy ? IDC_WAIT : IDC_ARROW);
 	SetClassLongPtr(hWnd, GCLP_HCURSOR, (LONG_PTR)hCursor);
 	SetCursor(hCursor);
+}
+
+DWORD cert_wait_for_thread(HANDLE hThread)
+{
+	// wait for thread to complete while dispatching messages
+	BOOL bQuit = FALSE;
+	int iQuitCode = 0;
+	while (MsgWaitForMultipleObjects(1, &hThread, FALSE, INFINITE, QS_ALLINPUT) == (WAIT_OBJECT_0 + 1))
+	{
+		MSG tMsg;
+		while (PeekMessage(&tMsg, NULL, 0, 0, PM_REMOVE))
+		{
+			if (tMsg.message == WM_QUIT)
+			{
+				bQuit = TRUE;
+				iQuitCode = (int)tMsg.wParam;
+				continue;
+			}
+			TranslateMessage(&tMsg);
+			DispatchMessage(&tMsg);
+		}
+	}
+
+	// wait for thread to complete
+	DWORD iExitCode;
+	GetExitCodeThread(hThread, &iExitCode);
+	CloseHandle(hThread);
+	if (bQuit) PostQuitMessage(iQuitCode);
+	return iExitCode;
 }
 
 static BOOL cert_keyalg_is_x509(const ssh_keyalg* vt)
@@ -624,7 +654,7 @@ LPSTR cert_get_cert_thumbprint(LPCSTR szIden, PCCERT_CONTEXT pCertContext)
 			szThumb = dupprintf("PKCS:%s=%S", szThumbHex, szFileName);
 		}
 	}
-	else if (cert_is_fidopath(szIden))
+	else if (cert_is_fidopath(szIden) || cert_is_trezorpath(szIden))
 	{
 		// retrieve the application id that was stashed in the custom cert property
 		LPWSTR szCertData = NULL;
@@ -633,7 +663,7 @@ LPSTR cert_get_cert_thumbprint(LPCSTR szIden, PCCERT_CONTEXT pCertContext)
 		if (iAppIdSize > 0 && (szCertData = malloc(iAppIdSize)) && CertGetCertificateContextProperty(
 			pCertContext, CERT_FRIENDLY_NAME_PROP_ID, szCertData, &iAppIdSize) == TRUE)
 		{
-			szThumb = dupprintf("FIDO:%S", szCertData);
+			szThumb = dupprintf("%s%S", cert_iden(szIden), szCertData);
 		}
 		free(szCertData);
 	}
@@ -656,6 +686,10 @@ PCCERT_CONTEXT cert_select_certificate(LPCSTR szIden, BOOL bAutoSelect, LPCWSTR 
 	else if (cert_is_fidopath(szIden))
 	{
 		hCertStore = cert_fido_get_cert_store();
+	}
+	else if (cert_is_trezorpath(szIden))
+	{
+		hCertStore = cert_trezor_get_cert_store();
 	}
 
 	// return if store could not be loaded
@@ -740,6 +774,10 @@ BOOL cert_load_cert(LPCSTR szCert, PCERT_CONTEXT* ppCertContext, HCERTSTORE* phC
 	{
 		cert_fido_load_cert(szCert, ppCertContext, phCertStore);
 	}
+	else if (cert_is_trezorpath(szCert))
+	{
+		cert_trezor_load_cert(szCert, ppCertContext, phCertStore);
+	}
 
 	// sanity check
 	return (*ppCertContext != NULL);
@@ -758,6 +796,10 @@ BOOL cert_test_hash(LPCSTR szCert, DWORD iHashRequest)
 	else if (cert_is_fidopath(szCert))
 	{
 		return cert_fido_test_hash(szCert, iHashRequest);
+	}
+	else if (cert_is_trezorpath(szCert))
+	{
+		return cert_trezor_test_hash(szCert, iHashRequest);
 	}
 
 	return TRUE;
@@ -791,7 +833,8 @@ static CERT_HASHALG cert_hash_alg_from_name(LPCSTR szAlgo)
 		!strcmp(szAlgo, "rsa2048-sha256") ||
 		!strcmp(szAlgo, "ecdsa-sha2-nistp256") ||
 		!strcmp(szAlgo, "sk-ecdsa-sha2-nistp256@openssh.com") ||
-		!strcmp(szAlgo, "sk-ssh-ed25519@openssh.com"))
+		!strcmp(szAlgo, "sk-ssh-ed25519@openssh.com") ||
+		!strcmp(szAlgo, "ssh-ed25519"))
 		return CERT_HASH_SHA256;
 
 	return !strcmp(szAlgo, "ssh-rsa") ? CERT_HASH_SHA1 : CERT_HASH_INVALID;
@@ -977,6 +1020,10 @@ BOOL cert_sign(struct ssh2_userkey* userkey,
 		{
 			pRawSig = cert_fido_sign(userkey, pDataToSign, iDataToSignLen, &iRawSigLen, sHashAlgName, &iCounter, &iFlags);
 		}
+		else if (cert_is_trezorpath(userkey->comment))
+		{
+			pRawSig = cert_trezor_sign(userkey, pDataToSign, iDataToSignLen, &iRawSigLen, sHashAlgName);
+		}
 
 		// sanity check signature
 		if (pRawSig == NULL) return FALSE;
@@ -1022,7 +1069,8 @@ BOOL cert_sign(struct ssh2_userkey* userkey,
 			put_uint32(pSignature, iCounter);
 		}
 	}
-	else if (userkey->key->vt == &ssh_ecdsa_ed25519_sk)
+	else if (userkey->key->vt == &ssh_ecdsa_ed25519_sk ||
+		userkey->key->vt == &ssh_ecdsa_ed25519)
 	{
 		if (iRawSigLen != 64)
 		{
@@ -1159,7 +1207,7 @@ static struct ssh2_userkey* cert_get_ssh_userkey(
 {
 	struct ssh2_userkey* pUserKey = NULL;
 	/* FIDO certificates are synthetic containers, not RFC 6187 identities. */
-	bAttemptX509 = bAttemptX509 && !cert_is_fidopath(szCert);
+	bAttemptX509 = bAttemptX509 && !cert_is_fidopath(szCert) && !cert_is_trezorpath(szCert);
 	bAttemptX509 = bAttemptX509 && pCertContext->pCertInfo->dwVersion == CERT_V3 &&
 		cert_check_x509_usage(pCertContext, NULL);
 
@@ -1227,7 +1275,7 @@ static struct ssh2_userkey* cert_get_ssh_userkey(
 	}
 
 	// Handle EDDSA Keys
-	else if (cert_is_fidopath(szCert) && strcmp(sAlgoId, szOID_ECC_PUBLIC_KEY) == 0 && strcmp(sSigAlgId, szOID_ED25519) == 0)
+	else if ((cert_is_fidopath(szCert) || cert_is_trezorpath(szCert)) && strcmp(sAlgoId, szOID_ECC_PUBLIC_KEY) == 0 && strcmp(sSigAlgId, szOID_ED25519) == 0)
 	{
 		int iKeyLength = 256;
 		const int iKeyBytes = 32;
@@ -1488,9 +1536,9 @@ LPSTR cert_subject_string(LPCSTR szCert)
 	}
 
 	// for fido, just return the appid from the comment
-	if (cert_is_fidopath(szCert))
+	if (cert_is_fidopath(szCert) || cert_is_trezorpath(szCert))
 	{
-		return dupstr(&szCert[IDEN_FIDO_SIZE]);
+		return dupstr(IDEN_SPLIT(szCert));
 	}
 
 	// load certificate context
@@ -1588,7 +1636,7 @@ BOOL cert_check_valid(LPCSTR szIden, PCCERT_CONTEXT pCertContext)
 	}
 
 	// since they are automatically generated consider all fido valid
-	if (cert_is_fidopath(szIden))
+	if (cert_is_fidopath(szIden) || cert_is_trezorpath(szIden))
 	{
 		return TRUE;
 	}

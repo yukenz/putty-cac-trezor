@@ -209,7 +209,9 @@ add_sources_from_current_dir(test_conf no-jump-list.c handle-wait.c)
 
 if(PUTTY_CAC)
 target_link_libraries(puttytel crypto utils network sshclient)
+if(HAVE_CONPTY)
 target_link_libraries(pterm crypto utils network sshclient)
+endif()
 target_include_directories(crypto PUBLIC ../contrib)
 target_include_directories(crypto PUBLIC ../crypto)
 target_include_directories(crypto PUBLIC ../cert)
@@ -225,9 +227,16 @@ add_sources_from_current_dir(crypto
 ../cert/cert_portable.c
 ../cert/cert_common.c
 ../cert/cert_capi.c
-../cert/cert_capi_tools.cc
+$<$<CXX_COMPILER_ID:MSVC>:../cert/cert_capi_tools.cc>
+$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:../cert/cert_capi_tools_stub.c>
 ../cert/cert_fido.c
+../cert/cert_trezor_wire.c
+../cert/cert_trezor.c
 ../cert/cert_pkcs.c)
+
+add_executable(test_trezor_wire test/test_trezor_wire.c no-jump-list.c)
+target_include_directories(test_trezor_wire PRIVATE ../cert)
+target_link_libraries(test_trezor_wire crypto sshclient console network settings eventloop utils crypto ${platform_libraries})
 
 add_executable(puttyimp
   puttyimp.c ../cert/cert_portable.c puttyimp.rc)

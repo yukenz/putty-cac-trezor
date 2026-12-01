@@ -66,7 +66,7 @@ static BOOL cert_capi_open_ncrypt_key(PCCERT_CONTEXT pCertCtx, PCRYPT_KEY_PROV_I
 	return FALSE;
 }
 
-void cert_capi_load_cert(LPCSTR szCert, PCCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore)
+void cert_capi_load_cert(LPCSTR szCert, PCERT_CONTEXT* ppCertCtx, HCERTSTORE* phStore)
 {
 	HCERTSTORE hStore = cert_capi_get_cert_store();
 	if (hStore == NULL)
@@ -110,7 +110,7 @@ BOOL cert_capi_test_hash(LPCSTR szCert, DWORD iHashRequest)
 
 	// get a handle to the certificate
 	HCERTSTORE hCertStore = NULL;
-	PCCERT_CONTEXT pCertCtx = NULL;
+	PCERT_CONTEXT pCertCtx = NULL;
 	cert_capi_load_cert(szCert, &pCertCtx, &hCertStore);
 
 	// sanity check
@@ -173,7 +173,7 @@ BYTE* cert_capi_sign(struct ssh2_userkey* userkey, LPCBYTE pDataToSign, int iDat
 
 	// get a handle to the certificate
 	HCERTSTORE hCertStore = NULL;
-	PCCERT_CONTEXT pCertCtx = NULL;
+	PCERT_CONTEXT pCertCtx = NULL;
 	cert_capi_load_cert(userkey->comment, &pCertCtx, &hCertStore);
 
 	// sanity check
@@ -301,7 +301,7 @@ BOOL cert_capi_delete_key(LPCSTR szCert)
 {
 	// get a handle to the certificate
 	HCERTSTORE hCertStore = NULL;
-	PCCERT_CONTEXT pCertCtx = NULL;
+	PCERT_CONTEXT pCertCtx = NULL;
 	cert_capi_load_cert(szCert, &pCertCtx, &hCertStore);
 	if (pCertCtx == NULL) return FALSE;
 
